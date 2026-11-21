@@ -46,36 +46,56 @@ This project is intended for academic and research purposes. Licensing details w
 ---
 
 
-## Environment Configuration
+## Installation and accounts setup
 
-Create a `.env` file in the root directory of the Django project.
+Use the existing virtual environment or create one, then install `requirements.txt`.
+Copy `.env.example` to `.env` and set a strong SECRET_KEY and MySQL credentials (port 3306).
+Configure SMTP and FRONTEND_DOMAIN/FRONTEND_PROTOCOL before enabling reset or activation emails.
+DEBUG is parsed as a boolean. Set ALLOWED_HOSTS to your deployment hostnames.
 
-### `.env` Structure
-
-```env
-# Django Configuration
-SECRET_KEY=your-django-secret-key
-DEBUG=True
-
-# PostgreSQL Database Configuration
-DB_NAME=floodnav
-DB_USER=postgres
-DB_PASSWORD=your-database-password
-DB_HOST=localhost
-DB_PORT=5432
+```powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py init_roles
+python manage.py createsuperuser
+python manage.py runserver
 ```
 
-### Configuration Notes
+Django's existing user table is preserved. Accounts migrations add profiles, refresh sessions and audit logs;
+SimpleJWT adds blacklist tables. Back up MySQL before applying migrations. Existing tokens require login again.
+`init_roles` is idempotent and preserves configured permissions. It provisions existing-user profiles and
+Citizen membership for ungrouped nonstaff users. No default administrator password is created.
 
-- `SECRET_KEY`: Django's secret key. Generate a unique, secure value.
-- `DEBUG`: Set to `True` for local development and `False` for production.
-- `DB_NAME`: PostgreSQL database name.
-- `DB_USER`: PostgreSQL username.
-- `DB_PASSWORD`: PostgreSQL password.
-- `DB_HOST`: Database server hostname.
-- `DB_PORT`: PostgreSQL port (default: `5432`).
+All authentication endpoints now use `/api/v1/auth/`: Djoser registration at `users/`, login at `jwt/create/`,
+refresh at `jwt/refresh/`, verify at `jwt/verify/`, current user at `users/me/`, password change at
+`users/set_password/`, reset at `users/reset_password/` and confirm at `users/reset_password_confirm/`.
+Activation/resend are available when enabled. Custom endpoints add logout, logout-all, sessions and effective
+permissions. Send `Authorization: Bearer <access>`. Access tokens last 15 minutes and refresh tokens 7 days;
+refresh rotates tokens and blacklists the previous token. Revoked sessions reject access tokens immediately.
 
-**Security:** Never commit your `.env` file to GitHub. Ensure `.env` is included in `.gitignore`. Use a `.env.example` file with placeholder values to share the required configuration.
+Django Group/Permission provide dynamic RBAC. New model/custom permissions appear after migrations, and
+administrators configure group permissions through the API. Citizen, Rescuer, Verifier and Emergency Coordinator
+start without module grants; Administrator receives auth/accounts permissions on first initialization.
+Object policies intersect model permission, ownership/assignment, geography and allowed status. Module services
+own cross-module business logic and use atomic transactions plus on-commit task scheduling.
 
+See [complete accounts API and permission integration guide](docs/accounts-api.md) for all routes, request bodies,
+required permissions, role safeguards, public exceptions, cross-module service examples and migration risks.
+No API documentation generator was configured in the original project; the guide documents this API directly.
 
-**Note:** This README is preliminary and will be updated as development progresses.
+Run the isolated test suite without modifying application data:
+
+```powershell
+python manage.py test accounts --settings=core.test_settings
+# Requires MySQL CREATE/DROP privileges; creates only test_floodnav_accounts.
+python manage.py test accounts --settings=core.mysql_test_settings --noinput
+python manage.py check
+python manage.py makemigrations --check --dry-run
+```
+
+Production uses MySQL. core.test_settings uses in-memory SQLite; core.mysql_test_settings uses a separate MySQL
+test database. Configure a shared cache (CACHE_LOCATION/CACHE_BACKEND, optional redis dependency) for rate limits
+across workers. Keep secrets out of source control and never log request credentials. Schedule
+`python manage.py flushexpiredtokens` daily in deployment infrastructure.
