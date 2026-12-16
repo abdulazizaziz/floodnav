@@ -80,8 +80,9 @@ class RoadEdgeViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.U
         from django.conf import settings
         for edge in edges:
             active = restrictions.get(edge.pk, [])
-            risk = max([edge.risk_level] + [r.risk_level for r in active])
-            accessible = edge.region_id in active_ids and edge.in_network and edge.is_accessible and not any(r.blocks_access for r in active) and risk < settings.ROUTING_HAZARD_THRESHOLD
+            condition = services.road_condition(edge, active)
+            risk = condition['risk_level']
+            accessible = edge.region_id in active_ids and edge.in_network and condition['is_accessible']
             features.append({'type': 'Feature', 'id': edge.pk, 'geometry': edge.geometry, 'properties': {
                 'name': edge.name, 'source': edge.source_id, 'target': edge.target_id,
                 'one_way': edge.one_way, 'is_accessible': accessible, 'risk_level': risk,

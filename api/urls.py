@@ -19,6 +19,8 @@ from geography.views import (
 )
 from navigation.views import AdminNavigationViewSet, PublicNavigationViewSet
 from roads.views import RoadEdgeViewSet, RoadImportViewSet, RoadNodeViewSet, RestrictionViewSet
+from roads.public import PublicRoadViewSet
+from geography.search import PublicPlaceViewSet
 from .views import ApiRootView
 
 
@@ -42,6 +44,8 @@ router.register('geography/countries', PublicCountryViewSet, basename='public-co
 router.register('geography/provinces', PublicProvinceViewSet, basename='public-provinces')
 router.register('geography/districts', PublicDistrictViewSet, basename='public-districts')
 router.register('geography/regions', PublicRegionViewSet, basename='public-regions')
+router.register('geography/places', PublicPlaceViewSet, basename='public-places')
+router.register('roads/conditions', PublicRoadViewSet, basename='public-road-conditions')
 
 # Administrative geography and boundary imports.
 router.register('admin/geography/countries', CountryViewSet, basename='admin-countries')

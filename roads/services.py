@@ -15,13 +15,29 @@ from accounts.services import audit
 from geography.models import Region, active_regions
 from geography.services import osm_client, ImportUnavailable
 from geography.spatial import geometry, haversine, line_length, bounding_query
-from .models import RoadNode, RoadEdge, RoadRestriction
+from .models import RoadNode, RoadEdge, RoadRestriction, HazardArea
 from .signals import invalidate_graph, network_imported
 
 logger = logging.getLogger(__name__)
 
 def effective_restrictions(at=None):
     return RoadRestriction.objects.filter(is_active=True).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=at or timezone.now()))
+
+
+def active_hazards(at=None):
+    return HazardArea.objects.filter(is_active=True).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=at or timezone.now()))
+
+
+def road_condition(edge, restrictions):
+    """OSM supplies connectivity, never a verified flood/surface assessment."""
+    scores = [r.risk_level for r in restrictions if r.risk_level > 0]
+    if edge.risk_level is not None:
+        scores.append(edge.risk_level)
+    risk = max(scores) if scores else None
+    blocked = not edge.is_accessible or any(r.blocks_access for r in restrictions) or (risk is not None and risk >= settings.ROUTING_HAZARD_THRESHOLD)
+    return {'is_accessible': not blocked, 'risk_level': risk,
+            'condition': 'blocked' if blocked else 'unknown' if risk is None else 'hazard' if risk > 0 else 'assessed',
+            'assessment_complete': edge.risk_level is not None}
 
 def values_list(value):
     return list(value) if isinstance(value, (list, tuple, set)) else [value]
@@ -113,6 +129,11 @@ def import_roads(region_id, *, graph=None):
         fields = ['osm_ids', 'name', 'road_type', 'length_m', 'speed_kph', 'speed_is_estimated',
                   'geometry', 'one_way', 'in_network', 'min_lon', 'min_lat', 'max_lon', 'max_lat', 'imported_at']
         RoadEdge.objects.bulk_update(update, fields, batch_size=500)
+        # Re-evaluate stored polygons before publishing newly imported arcs.
+        for hazard in active_hazards():
+            apply_verified_hazard(reference=hazard.reference, boundary=hazard.boundary, verified=True,
+                reason=hazard.reason, blocks_access=hazard.blocks_access,
+                risk_level=hazard.risk_level, expires_at=hazard.expires_at)
         network_imported.send(sender=RoadEdge, region=region)
         invalidate_graph()
     return {'region_id': region.pk, 'nodes': len(node_ids), 'edges': len(create)+len(update),
@@ -170,6 +191,9 @@ def apply_verified_hazard(*, reference, boundary, verified, reason, blocks_acces
     from .models import GraphRevision
     GraphRevision.objects.get_or_create(pk=1)
     GraphRevision.objects.select_for_update().get(pk=1)
+    HazardArea.objects.update_or_create(reference=str(reference), defaults={
+        'boundary': dict(mapping(polygon)), 'reason': reason, 'blocks_access': blocks_access,
+        'risk_level': risk_level, 'expires_at': expires_at, 'is_active': True})
     RoadRestriction.objects.filter(source='hazard', reference=str(reference)).update(is_active=False)
     candidates = bounding_query(RoadEdge.objects.filter(in_network=True), polygon.bounds)
     matched, create, update = [], [], []
@@ -193,6 +217,7 @@ def apply_verified_hazard(*, reference, boundary, verified, reason, blocks_acces
 
 @transaction.atomic
 def remove_hazard(reference):
+    HazardArea.objects.filter(reference=str(reference)).update(is_active=False)
     RoadRestriction.objects.filter(source='hazard', reference=str(reference)).update(is_active=False)
     invalidate_graph()
 

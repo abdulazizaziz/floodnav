@@ -44,7 +44,7 @@ class RoadEdge(models.Model):
     one_way = models.BooleanField(default=False)
     is_accessible = models.BooleanField(default=True, db_index=True)
     in_network = models.BooleanField(default=True, db_index=True)
-    risk_level = models.FloatField(default=0, validators=[MinValueValidator(0), MaxValueValidator(1)])
+    risk_level = models.FloatField(null=True, blank=True, default=None, validators=[MinValueValidator(0), MaxValueValidator(1)])
     min_lon = models.FloatField(db_index=True)
     min_lat = models.FloatField(db_index=True)
     max_lon = models.FloatField(db_index=True)
@@ -90,3 +90,19 @@ class RoadRestriction(models.Model):
             models.CheckConstraint(condition=models.Q(risk_level__gte=0, risk_level__lte=1), name='restriction_risk_range')]
         indexes = [models.Index(fields=['edge', 'is_active', 'expires_at']),
                    models.Index(fields=['source', 'reference', 'is_active'])]
+
+
+class HazardArea(models.Model):
+    """Public geometry persisted only by the trusted verified-hazard service."""
+    reference = models.CharField(max_length=100, unique=True)
+    boundary = models.JSONField()
+    reason = models.CharField(max_length=500)
+    blocks_access = models.BooleanField(default=True)
+    risk_level = models.FloatField(validators=[MinValueValidator(0), MaxValueValidator(1)])
+    expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        default_permissions = ()
+        ordering = ['pk']

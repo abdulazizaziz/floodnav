@@ -8,7 +8,7 @@ from django.utils import timezone
 from geography.models import active_regions
 from geography.spatial import haversine
 from roads.models import GraphRevision, RoadEdge
-from roads.services import effective_restrictions
+from roads.services import effective_restrictions, road_condition
 from rest_framework.exceptions import APIException, ValidationError
 
 class NetworkChanged(APIException):
@@ -25,6 +25,8 @@ class Edge:
     speed_is_estimated: bool
     risk: float
     coordinates: tuple
+    risk_known: bool = True
+    reported_risk: float | None = None
 
 @dataclass(frozen=True)
 class Graph:
@@ -55,13 +57,17 @@ def build_graph(region_id, version):
         'length_m','speed_kph','speed_is_estimated','risk_level','geometry')
     for row in rows.iterator(chunk_size=2000):
         active = restrictions.get(row['id'],[])
-        risk = max([row['risk_level']]+[r['risk_level'] for r in active])
-        if any(r['blocks_access'] for r in active) or risk >= settings.ROUTING_HAZARD_THRESHOLD:
+        from types import SimpleNamespace
+        condition = road_condition(SimpleNamespace(risk_level=row['risk_level'], is_accessible=True),
+                                   [SimpleNamespace(**r) for r in active])
+        reported = condition['risk_level']
+        risk = max(reported or 0, settings.ROUTING_UNKNOWN_RISK if row['risk_level'] is None else 0)
+        if not condition['is_accessible']:
             continue
         start, end = row['source_id'], row['target_id']
         a, b = (row['source__longitude'],row['source__latitude']), (row['target__longitude'],row['target__latitude'])
         edge = Edge(row['id'],start,end,row['length_m'],row['speed_kph'],row['speed_is_estimated'],risk,
-                    tuple(tuple(c) for c in row['geometry']['coordinates']))
+                    tuple(tuple(c) for c in row['geometry']['coordinates']), row['risk_level'] is not None, reported)
         edges[edge.id] = edge
         nodes[start], nodes[end] = a,b
         outgoing.setdefault(start,[]).append(edge.id)
@@ -78,7 +84,7 @@ def get_graph(region_id):
         raise ValidationError({'region_id':'Region is missing or inactive.'})
     for _ in range(3):
         version = current_version()
-        key = f'routing:graph:v2:{region_id}'
+        key = f'routing:graph:v3:{region_id}'
         graph = cache.get(key) if settings.ROUTING_GRAPH_TTL > 0 else None
         if graph is not None and graph.version == version and (graph.valid_until is None or graph.valid_until > timezone.now()):
             return graph

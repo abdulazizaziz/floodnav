@@ -187,7 +187,7 @@ MIDDLEWARE.insert(MIDDLEWARE.index('django.middleware.common.CommonMiddleware'),
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv('CORS_ALLOWED_ORIGINS', '').split(',') if origin.strip()]
 CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in os.getenv('CSRF_TRUSTED_ORIGINS', '').split(',') if origin.strip()]
 REST_FRAMEWORK['DEFAULT_SCHEMA_CLASS'] = 'drf_spectacular.openapi.AutoSchema'
-REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'].update({'navigation': '30/min', 'navigation_batch': '5/min', 'osm_import': '5/hour'})
+REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'].update({'navigation': '30/min', 'navigation_batch': '5/min', 'osm_import': '5/hour', 'place_search': '10/min'})
 SPECTACULAR_SETTINGS = {
     'TITLE': 'FloodNav API', 'VERSION': '1.0.0', 'COMPONENT_SPLIT_REQUEST': True,
     'DESCRIPTION': 'Session JWT authentication, module RBAC, geography, directed roads and emergency navigation. '
@@ -208,6 +208,7 @@ ROAD_IMPORT_MAX_EDGES = int(os.getenv('ROAD_IMPORT_MAX_EDGES', '200000'))
 ROUTING_GRAPH_TTL = int(os.getenv('ROUTING_GRAPH_TTL', '300'))
 ROUTING_HAZARD_THRESHOLD = float(os.getenv('ROUTING_HAZARD_THRESHOLD', '0.7'))
 ROUTING_RISK_FACTOR = float(os.getenv('ROUTING_RISK_FACTOR', '10'))
+ROUTING_UNKNOWN_RISK = float(os.getenv('ROUTING_UNKNOWN_RISK', '0.5'))
 ROUTING_MAX_SNAP_METERS = float(os.getenv('ROUTING_MAX_SNAP_METERS', '2000'))
 ROUTING_MAX_SECONDS = float(os.getenv('ROUTING_MAX_SECONDS', '10'))
 ROUTING_MAX_EXPANSIONS = int(os.getenv('ROUTING_MAX_EXPANSIONS', '500000'))

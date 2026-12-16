@@ -102,6 +102,10 @@ class PublicBoundaryMixin:
     public = True
     http_method_names = ['get', 'head', 'options']
 
+    def get_serializer_class(self):
+        from .serializers import PublicBoundarySerializer
+        return PublicBoundarySerializer
+
 class PublicCountryViewSet(PublicBoundaryMixin, CountryViewSet):
     pass
 

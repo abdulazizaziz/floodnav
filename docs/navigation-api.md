@@ -32,8 +32,9 @@ for example `FloodNav/1.0 (contact: YOUR_REAL_CONTACT_EMAIL)`. Configure a share
 CACHE_LOCATION/CACHE_BACKEND for every production worker and importer. Without it, local development
 caching works, but rate limits and the geocoding lock are only per process. The public Nominatim
 server permits at most one request per second **across the application**. This implementation locks
-geocoding requests and retains the lock for one second after completion. Public endpoints never
-geocode: imports are explicit administrative operations. Both upstream URLs are configurable.
+geocoding requests and retains the lock for one second after completion. Public place search shares
+this lock with administrative imports, caches results for 24 hours and runs only on explicit submit.
+Both upstream URLs are configurable.
 Prefer commands for long downloads so web/proxy timeouts do not interrupt imports. Reduce region
 size if ROAD_IMPORT_MAX_EDGES (default 200,000) is exceeded. Failed/invalid imports roll back writes.
 
@@ -52,11 +53,24 @@ parent ID explicitly determines that relationship.
 
 ```powershell
 python manage.py import_geography --kind country --location "Pakistan" --code PAK
-python manage.py import_geography --kind province --location "Punjab, Pakistan" --parent-id 1
-python manage.py import_geography --kind district --location "Rawalpindi District, Punjab, Pakistan" --parent-id 1
-python manage.py import_geography --kind region --location "Rawalpindi, Punjab, Pakistan" --parent-id 1 --name "Rawalpindi navigation"
+python manage.py import_geography --kind province --location "Khyber Pakhtunkhwa, Pakistan" --parent-id 1
+python manage.py import_geography --kind district --location "Peshawar District, Khyber Pakhtunkhwa, Pakistan" --parent-id 1
+python manage.py import_geography --kind region --location "Peshawar, Khyber Pakhtunkhwa, Pakistan" --parent-id 1 --name "Peshawar navigation"
 python manage.py import_roads --region-id 1
 ```
+
+When public Overpass servers are unavailable, use a genuine OSM PBF extract instead:
+
+```powershell
+python manage.py import_roads --region-id 1 --pbf-file .osm-cache/pakistan-latest.osm.pbf
+```
+
+Download the extract from [Geofabrik Pakistan](https://download.geofabrik.de/asia/pakistan/index.html)
+and verify its published checksum. The file reader streams the source to retain complete highway
+ways around the selected region, then uses OSMnx's driving filter, directed topology, simplification
+and polygon truncation. It invokes the same transactional importer and hazard overlay service as
+online imports; it does not load test fixtures. `osmium` is included in requirements for PBF support.
+Only the selected region's roads enter the database, even when the source covers a whole country.
 
 ## Authentication and permissions
 
@@ -89,6 +103,8 @@ accessibility cannot be changed through ordinary PATCH requests to bypass dedica
 All paths below start with `/api/`. Public GET/HEAD/OPTIONS endpoints are under
 `geography/{countries|provinces|districts|regions}/` and `.../{id}/`, with `.../{id}/geojson/`.
 Inactive boundaries and any descendants of inactive parents are omitted.
+Public boundary responses allowlist ID, name, OSM ID, geometry and bounding coordinates; they omit
+administrative timestamps, activation flags and parent foreign keys.
 Administrative CRUD endpoints use `admin/geography/` with the same resource names, plus:
 
 - `POST .../{id}/activate/` and `POST .../{id}/deactivate/`.
@@ -106,11 +122,46 @@ the antimeridian. Administrative parents are protected from deletion while desce
 
 ## Road endpoints
 
+Public map endpoints are read-only and require no administrative grant:
+
+| Method and path | Behavior |
+|---|---|
+| GET roads/conditions/?bbox=west,south,east,north | Paginated GeoJSON, active imported roads only; optional region_id |
+| GET roads/conditions/?region_id=1 | Same feed scoped to a published region; bbox or region_id is required |
+| GET roads/conditions/hazards/?bbox=... | Paginated verified hazard polygons; region_id also supported |
+| GET roads/conditions/revision/ | graph_version, condition_revision, next_change_at, checked_at |
+| GET geography/places/?q=Peshawar | Up to five real Nominatim results: label, latitude, longitude; 10 requests/minute |
+
+All GeoJSON feeds use count/next/previous/features and OSM attribution. Page size is at most 100.
+Public roads contain name, road_type, one_way, is_accessible, risk_level, condition and
+assessment_complete. Condition is blocked, hazard, unknown or assessed. Accessibility describes
+graph eligibility, not verified safety. Restriction reasons, creator identities, source references
+and internal audit information are excluded. Hazard geometries are clipped to published regions,
+and properties expose only risk_level, blocks_access and expires_at. No public endpoint can apply
+or clear a hazard. Absence of a published hazard does not establish complete hazard coverage.
+
+`reported_only=true` filters the road feed to assessed roads, base closures and active restrictions.
+It returns `imported_count` and `omitted_unassessed_count`. Wide frontend views automatically use
+this mode when more than 10,000 segments would be drawn, retaining all reported closures/hazards
+and explaining that unassessed roads remain unknown on the base map. Zoomed views load every road
+segment within the viewport. If reported conditions themselves exceed the limit, zooming is required.
+
+`condition_revision` changes on database revisions **and restriction/hazard expiration**, even
+without a database write. Poll it to invalidate route geometry and condition overlays. GeoJSON
+road pages carry the revision; discard a multi-page response if revisions differ. A failed revision
+check means current conditions cannot be confirmed.
+
+Place search requires OSM_USER_AGENT, has a 15-second upstream timeout, and returns 503 when
+unconfigured/unavailable. It never sends requests on keystrokes. Keep the configured Nominatim
+provider replaceable and use the shared cache across workers to enforce its application-wide policy.
+
+Administrative endpoints remain protected:
+
 | Method and path | Behavior |
 |---|---|
 | GET admin/roads/nodes/ and nodes/{id}/ | Imported intersection coordinates |
 | GET admin/roads/edges/ and edges/{id}/ | Directed edges and effective access/risk |
-| PATCH admin/roads/edges/{id}/ | `{"risk_level":0.3}`, range 0–1 |
+| PATCH admin/roads/edges/{id}/ | `{"risk_level":0.3}`, range 0–1; null removes the assessment |
 | POST admin/roads/imports/ | `{"region_id":1}` |
 | POST admin/roads/edges/{id}/block/ | `{"reason":"Bridge flooded","expires_at":"2027-01-01T12:00:00Z","both_directions":true}` |
 | POST admin/roads/edges/{id}/unblock/ | `{"both_directions":true}` |
@@ -172,6 +223,20 @@ Speed-based times are estimates without live traffic, flood depth or vehicle-spe
 Snapping uses geographical distance and is capped at ROUTING_MAX_SNAP_METERS (2,000). Directed sinks
 remain valid snapping targets/sources: a route against a one-way road correctly returns no route.
 
+Imported roads default to `risk_level=null`. OSM imports never infer a flood/surface assessment.
+Migration `roads.0002` conservatively converts historical zero defaults to null because these have
+no assessment provenance; nonzero risk scores remain intact. Reassess a road explicitly through the
+protected risk update API to record zero risk. A verified hazard provides a reported risk lower bound
+without asserting full assessment of an otherwise unknown road.
+
+Routes add `risk_level` (unknown/low/moderate/high), `risk_coverage` (0–1), `unknown_distance_m` and
+`max_reported_risk`. `mean_risk` is null if any route length is unassessed; `max_reported_risk` is null
+if no score was recorded. Any unassessed distance makes the overall risk level unknown, while known
+hazard scores remain available separately. Fully assessed routes use low for zero, moderate for
+positive risk below 0.5 and high for risk at least 0.5. Zero-length routes have unknown risk.
+Unknown roads use ROUTING_UNKNOWN_RISK (default 0.5) only as a conservative **routing weight**, never
+as a published observation. A stricter max_risk also excludes unknown edges at/above that weight.
+
 Shortest weighting is length in meters. Safest weighting is
 `length_m * (1 + ROUTING_RISK_FACTOR * effective_risk)` (default factor 10); this trades length and risk,
 rather than promising zero risk. Dijkstra and A* are separate implementations. A* uses haversine
@@ -195,7 +260,7 @@ Errors preserve the existing `{"error":{"status":...,"details":...}}` envelope:
 | 429 | Throttle limit |
 | 503 | Upstream import unavailable or routing computation budget exceeded |
 
-## Cache consistency and future hazards
+## Cache consistency and verified hazards
 
 A database GraphRevision shared by all workers changes when boundaries, nodes, roads or restrictions
 are saved/deleted. Imports/bulk hazard operations explicitly increment it inside their transaction.
@@ -219,9 +284,11 @@ remove_hazard("hazard:123")
 
 Only a verified module service should call this interface; unverified users have no API for applying it.
 Intersection checks use indexed bbox filtering followed by exact Shapely intersection and bulk writes.
-Overlapping zones remain independent. Listen to `roads.signals.network_imported` to reapply the future
-module's active verified zones after network changes. Receivers run **inside the import transaction**,
-before new roads become visible. Hazard verification/storage/permissions remain the future module's job.
+Overlapping zones remain independent. The existing trusted service now persists each verified polygon
+in HazardArea and re-applies active polygons inside road-import transactions, before new arcs become
+visible. remove_hazard deactivates both the stored polygon and its restrictions. The network_imported
+signal remains available for other trusted integrations. Verification workflow and staff permissions
+for a dedicated hazard module remain outside this map integration; no new write API is exposed.
 
 ## OpenAPI and tests
 
@@ -241,6 +308,42 @@ CREATE/DROP privileges. OSM downloads are mocked in automated tests for reproduc
 OSMnx MultiDiGraphs exercise the actual bulk importer. Live downloads require configured contact,
 network access and a chosen location. Tests also exercise actual spawned processes, session revocation,
 one-way sinks, alternative parallel arcs, expiry, risk, hazards and legacy account behavior.
+
+### Real Peshawar verification
+
+On 2026-12-16, live Nominatim boundaries and an OSM driving network were downloaded for
+71.565–71.580 E, 34.005–34.020 N. The default Overpass provider timed out and Private.coffee returned
+a server error; `https://lz4.overpass-api.de/api` completed the download. Production provider defaults
+were left unchanged. The isolated import contained **334 nodes and 805 directed arcs**. Reimport
+created zero duplicate arcs. A* and Dijkstra, in shortest and safest modes, all matched NetworkX's
+independent distance of **3,133.885 m**; duration was **303.597 s estimated**. Three distinct alternative
+distances were 3,133.885, 3,142.452 and 3,275.847 m. Every route correctly reported unknown risk.
+The public submitted place-search endpoint also returned real Peshawar results from Nominatim.
+
+Re-run without changing the configured application database:
+
+```powershell
+$env:OSM_OVERPASS_URL = 'https://lz4.overpass-api.de/api'
+.\venv\Scripts\python.exe -B scripts\verify_peshawar.py
+```
+
+The script asserts an in-memory database, downloads real data, exercises public APIs and writes its
+GraphML/report to ignored `.osm-cache/verification/`. It uses configured OSM_USER_AGENT when present
+or a descriptive verification-only application identifier. Supply real project contact for deployed
+imports/search. It does not invent hazards or populate the application database.
+
+`roads/fixtures/peshawar.json` preserves that real snapshot with ODbL attribution/provenance; parent
+polygons are simplified to 0.001 degrees for test size. `scripts/peshawar_snapshot.py` reads this
+snapshot for isolated HTTP/browser tests; direct execution regenerates it from the successful live
+download cache. This file is test data, never a production seed. The sibling frontend's
+`npm run test:integration` uses the actual planner/GeoJSON loader against Django HTTP with this
+snapshot, closes an actual graph arc through the admin API, verifies avoidance and reopens it.
+
+Validation on 2026-12-16: 150 backend tests passed on each of isolated SQLite and MySQL test
+databases; OpenAPI validation, migration consistency and Django system checks passed. The frontend
+passed 11 API-client tests, 45 React tests, the real-data HTTP integration and its TypeScript/Vite
+production build. Browser checks covered map-selected endpoints, route selection/geometry and
+desktop/mobile layout. The configured application database was not migrated or populated by these checks.
 
 ## OpenStreetMap licensing
 

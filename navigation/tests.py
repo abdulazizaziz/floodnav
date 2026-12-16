@@ -34,6 +34,8 @@ class NavigationTests(TestCase):
         self.region = make_region()
         self.root = get_user_model().objects.create_superuser('root',password='pass')
         import_roads(self.region.pk,graph=routing_network())
+        # Algorithm fixtures explicitly assess baseline roads; OSM imports do not.
+        RoadEdge.objects.update(risk_level=0)
         cache.clear()
         self.data = {'region_id':self.region.pk,'source':{'latitude':33.01,'longitude':73.01},
             'destination':{'latitude':33.01,'longitude':73.03},'algorithm':'astar','mode':'shortest','alternatives':3}
@@ -91,6 +93,20 @@ class NavigationTests(TestCase):
         self.assertEqual(len({tuple(r['edge_ids']) for r in result['routes']}),3)
         for route in result['routes']:
             self.assertEqual(len(set(route['node_ids'])),len(route['node_ids']))
+
+    def test_safest_penalizes_unknown_roads_and_reports_assessment_coverage(self):
+        edge = RoadEdge.objects.get(source__osm_id=1, target__osm_id=2)
+        edge.risk_level = None
+        edge.save()
+        short = calculate_route(self.data)['routes'][0]
+        safe = calculate_route({**self.data, 'mode': 'safest'})['routes'][0]
+        self.assertEqual(short['distance_m'], 2000)
+        self.assertEqual(short['risk_level'], 'unknown')
+        self.assertEqual(short['risk_coverage'], 0.5)
+        self.assertIsNone(short['mean_risk'])
+        self.assertEqual(safe['distance_m'], 3000)
+        self.assertEqual(safe['risk_coverage'], 1)
+        self.assertEqual(safe['risk_level'], 'low')
 
     def test_parallel_edges_are_distinct_alternatives(self):
         graph = routing_network()

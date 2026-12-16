@@ -42,6 +42,17 @@ class RegionSerializer(BoundarySerializer):
         model = Region
         fields = '__all__'
 
+
+class PublicBoundarySerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    name = serializers.CharField(read_only=True)
+    boundary = serializers.JSONField(read_only=True)
+    osm_id = serializers.CharField(read_only=True)
+    min_lon = serializers.FloatField(read_only=True)
+    min_lat = serializers.FloatField(read_only=True)
+    max_lon = serializers.FloatField(read_only=True)
+    max_lat = serializers.FloatField(read_only=True)
+
 class BoundaryImportSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=['country', 'province', 'district', 'region'])
     location = serializers.CharField(max_length=300)

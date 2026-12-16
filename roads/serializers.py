@@ -20,16 +20,16 @@ class RoadEdgeSerializer(serializers.ModelSerializer):
         obj.active_restrictions = list(effective_restrictions().filter(edge=obj))
         return obj.active_restrictions
 
-    def get_effective_risk_level(self,obj) -> float:
-        return max([obj.risk_level]+[r.risk_level for r in self.active_restrictions(obj)])
+    def get_effective_risk_level(self,obj) -> float | None:
+        from .services import road_condition
+        return road_condition(obj, self.active_restrictions(obj))['risk_level']
 
     def get_effective_accessible(self,obj) -> bool:
         from django.conf import settings
         region = obj.region
         enabled = region.is_active and region.district.is_active and region.district.province.is_active and region.district.province.country.is_active
-        return (obj.is_accessible and obj.in_network and enabled
-            and self.get_effective_risk_level(obj) < settings.ROUTING_HAZARD_THRESHOLD
-            and not any(r.blocks_access for r in self.active_restrictions(obj)))
+        from .services import road_condition
+        return obj.in_network and enabled and road_condition(obj, self.active_restrictions(obj))['is_accessible']
 
     class Meta:
         model = RoadEdge
@@ -42,7 +42,7 @@ class RoadEdgeSerializer(serializers.ModelSerializer):
         return super().to_internal_value(data)
 
     def validate_risk_level(self, value):
-        if not math.isfinite(value):
+        if value is not None and not math.isfinite(value):
             raise serializers.ValidationError('Risk must be finite.')
         return value
 

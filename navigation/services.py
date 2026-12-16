@@ -20,12 +20,16 @@ def as_coordinate(data):
 
 def render_path(graph, path):
     coords, distance, duration, risk_distance = [], 0.0, 0.0, 0.0
-    estimated = False
+    estimated, unknown_distance, max_risk = False, 0.0, None
     for edge_id in path.edges:
         edge = graph.edges[edge_id]
         distance += edge.length_m
         duration += edge.length_m / (edge.speed_kph / 3.6)
         risk_distance += edge.length_m * edge.risk
+        if not edge.risk_known:
+            unknown_distance += edge.length_m
+        if edge.reported_risk is not None:
+            max_risk = max(max_risk or 0, edge.reported_risk)
         estimated |= edge.speed_is_estimated
         points = list(edge.coordinates)
         coords.extend(points[1:] if coords and coords[-1] == points[0] else points)
@@ -34,7 +38,11 @@ def render_path(graph, path):
     return {'node_ids':path.nodes,'edge_ids':path.edges,'distance_m':round(distance,3),
         'travel_time_seconds':round(duration,3),'travel_time_is_estimated':True,
         'uses_estimated_speed':estimated,'weighted_cost':round(path.cost,3),
-        'mean_risk':round(risk_distance/distance,6) if distance else 0,
+        'mean_risk':round(risk_distance/distance,6) if distance and not unknown_distance else None,
+        'risk_level': 'unknown' if unknown_distance or not distance else 'high' if (max_risk or 0) >= 0.5 else 'moderate' if (max_risk or 0) > 0 else 'low',
+        'max_reported_risk': max_risk,
+        'unknown_distance_m': round(unknown_distance,3),
+        'risk_coverage': round(1-unknown_distance/distance,6) if distance else 0,
         'visited_nodes':path.visited,'geometry':{'type':'LineString','coordinates':coords}}
 
 def compute(data, graph, *, operation='route'):

@@ -130,6 +130,13 @@ Import countries → provinces → districts → regions with `python manage.py 
 then `python manage.py import_roads --region-id 1`. Public APIs start at `/api/geography/` and
 `/api/navigation/routes/`; administration starts at `/api/admin/`. OSM attribution is included in spatial outputs.
 
+The React citizen app now uses MapLibre maps, GPS/search/map-selected endpoints and the existing
+routing services. Public map feeds are `/api/roads/conditions/` and `/api/roads/conditions/hazards/`;
+`/api/roads/conditions/revision/` drives route recalculation, including closure expiration.
+Imported conditions are explicitly unknown until assessed. Apply `roads.0002` before running the app.
+Live verification used real Peshawar OSM data (334 nodes, 805 arcs); the test snapshot is never loaded
+into the application database. See the guide below for migration details and verification commands.
+
 See [installation, configuration, import examples, API contracts and hazard integration](docs/navigation-api.md)
 for the complete backend guide. Validate all modules in order:
 
