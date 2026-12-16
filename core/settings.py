@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -70,6 +71,21 @@ DATABASES = {
     }
 }
 
+# Leave TLS options unset for local MySQL. Production requires verified TLS.
+db_ssl_mode = os.getenv("DB_SSL_MODE", "").upper()
+if db_ssl_mode:
+    if db_ssl_mode not in {"DISABLED", "REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY"}:
+        raise ImproperlyConfigured("Invalid DB_SSL_MODE")
+    DATABASES["default"]["OPTIONS"] = {"ssl_mode": db_ssl_mode}
+    if db_ssl_mode in {"VERIFY_CA", "VERIFY_IDENTITY"}:
+        ca_path = os.getenv("DB_SSL_CA", "/etc/ssl/certs/ca-certificates.crt")
+        if not Path(ca_path).is_file():
+            raise ImproperlyConfigured("DB_SSL_CA must point to a readable CA certificate file")
+        DATABASES["default"]["OPTIONS"]["ssl"] = {"ca": ca_path}
+DATABASES["default"]["CONN_MAX_AGE"] = int(os.getenv("DB_CONN_MAX_AGE", "0"))
+DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+DATABASES["default"].setdefault("OPTIONS", {})["connect_timeout"] = int(os.getenv("DB_CONNECT_TIMEOUT", "10"))
+
 AUTH_PASSWORD_VALIDATORS = [
     {
         "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
@@ -99,6 +115,7 @@ USE_TZ = True
 
 
 STATIC_URL = "/static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"] if (BASE_DIR / "static").exists() else []
 
 

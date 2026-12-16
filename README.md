@@ -50,6 +50,9 @@ This project is intended for academic and research purposes. Licensing details w
 
 ## Installation and accounts setup
 
+For Docker deployment with one Gunicorn worker, verified MySQL TLS, static files,
+and Northflank runtime configuration, see [Northflank deployment](docs/northflank.md).
+
 Use the existing virtual environment or create one, then install `requirements.txt`.
 Copy `.env.example` to `.env` and set a strong SECRET_KEY and MySQL credentials (port 3306).
 Configure SMTP and FRONTEND_DOMAIN/FRONTEND_PROTOCOL before enabling reset or activation emails.

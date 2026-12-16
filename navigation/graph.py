@@ -79,16 +79,17 @@ def get_graph(region_id):
     for _ in range(3):
         version = current_version()
         key = f'routing:graph:v2:{region_id}'
-        graph = cache.get(key)
+        graph = cache.get(key) if settings.ROUTING_GRAPH_TTL > 0 else None
         if graph is not None and graph.version == version and (graph.valid_until is None or graph.valid_until > timezone.now()):
             return graph
         graph = build_graph(region_id,version)
         if version != current_version():
             continue
         ttl = settings.ROUTING_GRAPH_TTL
-        if graph.valid_until:
-            ttl = max(0.001,min(ttl,(graph.valid_until-timezone.now()).total_seconds()))
-        cache.set(key,graph,timeout=ttl)
+        if ttl > 0:
+            if graph.valid_until:
+                ttl = max(0.001,min(ttl,(graph.valid_until-timezone.now()).total_seconds()))
+            cache.set(key,graph,timeout=ttl)
         return graph
     raise NetworkChanged()
 

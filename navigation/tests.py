@@ -114,6 +114,15 @@ class NavigationTests(TestCase):
         self.assertEqual(route['distance_m'],0)
         self.assertEqual(len(route['geometry']['coordinates']),2)
 
+    @override_settings(ROUTING_GRAPH_TTL=0)
+    def test_disabled_graph_cache_skips_existing_snapshots_and_writes(self):
+        cache.set(f'routing:graph:v2:{self.region.pk}', 'stale-snapshot')
+        with patch('navigation.graph.cache.set') as cache_set:
+            graph = get_graph(self.region.pk)
+        self.assertEqual(graph.region_id, self.region.pk)
+        self.assertTrue(graph.edges)
+        cache_set.assert_not_called()
+
     def test_closure_invalidates_cached_graph_and_expiration_restores_it(self):
         graph = get_graph(self.region.pk)
         edge = RoadEdge.objects.get(source__osm_id=1,target__osm_id=2)

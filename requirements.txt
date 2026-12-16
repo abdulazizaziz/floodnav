@@ -30,3 +30,5 @@ urllib3==2.8.0
 osmnx==2.2.0
 drf-spectacular==0.30.0
 redis==7.4.1
+gunicorn==23.0.0
+whitenoise==6.12.0
