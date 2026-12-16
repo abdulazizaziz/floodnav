@@ -8,9 +8,12 @@ from .models import UserProfile
 @receiver(post_save, sender=get_user_model())
 def provision_user(sender, instance, created, raw=False, **kwargs):
     if created and not raw:
-        UserProfile.objects.get_or_create(user=instance)
-        group, _ = Group.objects.get_or_create(name="Citizen")
-        instance.groups.add(group)
+        administrative = instance.is_staff or instance.is_superuser
+        UserProfile.objects.get_or_create(user=instance, defaults={"account_type":
+            UserProfile.AccountType.ADMIN if administrative else UserProfile.AccountType.CITIZEN})
+        if not administrative:
+            group, _ = Group.objects.get_or_create(name="Citizen")
+            instance.groups.add(group)
 
 
 @receiver(pre_save, sender=get_user_model())

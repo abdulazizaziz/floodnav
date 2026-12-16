@@ -26,3 +26,7 @@ social-auth-core==6.2.0
 sqlparse==0.6.1
 tzdata==2026.6
 urllib3==2.8.0
+
+osmnx==2.2.0
+drf-spectacular==0.30.0
+redis==7.4.1

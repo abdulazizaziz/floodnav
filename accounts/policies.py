@@ -7,12 +7,14 @@ configuration denies access. Business services must call authorize_record too.
 """
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission
+from .module_permissions import has_module_permission
+from .permissions import required_module_permission
 
 
 def accessible_records(queryset, user, *, permission, owner_field=None,
                        assignee_field=None, area_field=None, area_ids=None, statuses=None,
                        status_field="status", access_filter=None):
-    if not user.is_authenticated or not permission or not user.has_perm(permission):
+    if not has_module_permission(user, permission):
         return queryset.none()
     field = assignee_field or owner_field
     if (not field and access_filter is None) or not area_field or area_ids is None:
@@ -32,7 +34,7 @@ def authorize_record(queryset, record, user, **policy):
 class PolicyQuerysetMixin:
     def get_policy(self):
         write = self.request.method not in ("GET", "HEAD", "OPTIONS")
-        return dict(permission=getattr(self, "policy_permission", None),
+        return dict(permission=getattr(self, "policy_permission", None) or required_module_permission(self.request, self),
                     owner_field=getattr(self, "policy_owner_field", None),
                     assignee_field=getattr(self, "policy_assignee_field", None),
                     area_field=getattr(self, "policy_area_field", None),
@@ -48,7 +50,7 @@ class PolicyQuerysetMixin:
 class PolicyPermission(BasePermission):
     def has_permission(self, request, view):
         permission = view.get_policy()["permission"]
-        return bool(request.user.is_authenticated and permission and request.user.has_perm(permission))
+        return has_module_permission(request.user, permission)
 
     def has_object_permission(self, request, view, obj):
         return view.get_queryset().filter(pk=obj.pk).exists()

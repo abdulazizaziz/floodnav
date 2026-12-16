@@ -41,6 +41,8 @@ class AccountsTests(TestCase):
         return response.data
 
     def grant(self, user, *names):
+        user.profile.account_type = "ADMIN"
+        user.profile.save(update_fields=["account_type"])
         for name in names:
             app, code = name.split(".")
             user.user_permissions.add(Permission.objects.get(content_type__app_label=app, codename=code))
@@ -140,12 +142,12 @@ class AccountsTests(TestCase):
         role = self.client.post(BASE + "roles/", {"name": "Dispatch"})
         self.assertEqual(role.status_code, 201, role.data)
         role_id = role.data["id"]
-        permission = Permission.objects.get(content_type__app_label="accounts", codename="view_userprofile")
+        permission = Permission.objects.get(content_type__app_label="hazards", codename="view")
         response = self.client.put(BASE + f"roles/{role_id}/permissions/", {"permissions": [permission.pk]}, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         response = self.client.put(BASE + f"users/{self.user.pk}/roles/", {"roles": [role_id]}, format="json")
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertTrue(User.objects.get(pk=self.user.pk).has_perm("accounts.view_userprofile"))
+        self.assertTrue(User.objects.get(pk=self.user.pk).has_perm("hazards.view"))
         self.assertTrue(AuditLog.objects.filter(action="user.roles", actor=self.admin).exists())
         self.assertEqual(self.client.get(BASE + "audit-logs/").status_code, 200)
         self.assertEqual(self.client.patch(BASE + f"roles/{role_id}/", {"name": "Dispatch updated"}).status_code, 200)
@@ -161,7 +163,7 @@ class AccountsTests(TestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_cannot_delegate_unowned_permissions(self):
-        self.grant(self.user, "accounts.manage_roles", "auth.change_user", "auth.view_group", "accounts.manage_permissions")
+        self.grant(self.user, "accounts.assign_roles", "roles.manage_permissions")
         self.login()
         role = Group.objects.get(name="Administrator")
         response = self.client.put(BASE + f"users/{self.other.pk}/roles/", {"roles": [role.pk]}, format="json")
@@ -171,7 +173,7 @@ class AccountsTests(TestCase):
         self.admin.is_superuser = False
         self.admin.save()
         self.admin.groups.add(Group.objects.get(name="Administrator"))
-        self.grant(self.other, "accounts.deactivate_user")
+        self.grant(self.other, "accounts.deactivate")
         self.login(self.other)
         response = self.client.post(BASE + f"users/{self.admin.pk}/deactivate/")
         self.assertEqual(response.status_code, 400, response.data)
@@ -201,11 +203,16 @@ class AccountsTests(TestCase):
 
     def test_dynamic_permissions_and_effective_permissions(self):
         from django.contrib.contenttypes.models import ContentType
-        ct = ContentType.objects.create(app_label="future_module", model="new_record")
-        permission = Permission.objects.create(content_type=ct, codename="view_new_record", name="View new record")
+        from .module_permissions import register_module, sync_module_permissions, _registry
+        register_module("future_module", "Future module")
+        self.addCleanup(_registry.pop, "future_module", None)
+        sync_module_permissions()
+        permission = Permission.objects.get(content_type__app_label="future_module", codename="view")
+        self.user.profile.account_type = "ADMIN"
+        self.user.profile.save(update_fields=["account_type"])
         self.user.user_permissions.add(permission)
         self.login()
-        self.assertIn("future_module.view_new_record", self.client.get(BASE + "auth/me/permissions/").data["permissions"])
+        self.assertIn("future_module.view", self.client.get(BASE + "auth/me/permissions/").data["permissions"])
         self.login(self.admin)
         response = self.client.get(BASE + "permissions/?page=1")
         entries = []
@@ -252,6 +259,8 @@ class AccountsTests(TestCase):
         self.admin.save()
         administrator = Group.objects.get(name="Administrator")
         self.admin.groups.add(administrator)
+        self.other.profile.account_type = "ADMIN"
+        self.other.profile.save(update_fields=["account_type"])
         self.other.user_permissions.set(Permission.objects.all())
         self.login(self.other)
         response = self.client.put(BASE + f"users/{self.admin.pk}/roles/", {"roles": []}, format="json")
@@ -266,8 +275,8 @@ class AccountsTests(TestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_cannot_modify_more_privileged_recovery_email(self):
-        self.grant(self.user, "auth.change_user")
-        self.grant(self.other, "accounts.manage_roles")
+        self.grant(self.user, "accounts.update")
+        self.grant(self.other, "accounts.assign_roles")
         self.login()
         response = self.client.patch(BASE + f"users/{self.other.pk}/", {"email": "takeover@example.com"})
         self.assertEqual(response.status_code, 403, response.data)
@@ -304,10 +313,12 @@ class PolicyTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user("policy", password=PASSWORD)
         self.other = User.objects.create_user("outsider", password=PASSWORD)
-        self.user.user_permissions.add(Permission.objects.get(content_type__app_label="accounts", codename="change_userprofile"))
+        self.user.user_permissions.add(Permission.objects.get(content_type__app_label="hazards", codename="update"))
+        self.user.profile.account_type = "ADMIN"
+        self.user.profile.save(update_fields=["account_type"])
         self.profile = self.user.profile
         self.other_profile = self.other.profile
-        self.policy = dict(permission="accounts.change_userprofile", owner_field="user_id",
+        self.policy = dict(permission="hazards.update", owner_field="user_id",
             area_field="preferred_language", area_ids=["en"], status_field="preferred_language", statuses=["en"])
 
     def test_ownership_area_status_and_authentication_filter_database_records(self):
@@ -316,7 +327,7 @@ class PolicyTests(TestCase):
         authorize_record(qs, self.profile, self.user, **self.policy)
         with self.assertRaises(PermissionDenied):
             authorize_record(qs, self.other_profile, self.user, **self.policy)
-        for changes in ({"area_ids": ["ur"]}, {"statuses": ["verified"]}, {"permission": "accounts.delete_userprofile"}):
+        for changes in ({"area_ids": ["ur"]}, {"statuses": ["verified"]}, {"permission": "hazards.delete"}):
             self.assertFalse(accessible_records(qs, self.user, **{**self.policy, **changes}).exists())
         self.assertFalse(accessible_records(qs, AnonymousUser(), **self.policy).exists())
         self.assertFalse(accessible_records(qs, self.user, permission=self.policy["permission"]).exists())
@@ -329,7 +340,9 @@ class PolicyTests(TestCase):
         # The test fixture uses profile rows as source and side-effect records.
         # Future modules own their actual hazard/road service and field mappings.
         callback = Mock()
-        policy = {**self.policy, "owner_field": None, "access_filter": Q(pk=self.profile.pk)}
+        self.user.user_permissions.add(Permission.objects.get(content_type__app_label="hazards", codename="verify"))
+        policy = {**self.policy, "permission": "hazards.verify", "owner_field": None,
+                  "access_filter": Q(pk=self.profile.pk)}
         def verify(record, fail=False):
             with transaction.atomic():
                 record = UserProfile.objects.select_for_update().get(pk=record.pk)
@@ -340,7 +353,10 @@ class PolicyTests(TestCase):
                 transaction.on_commit(callback)
                 if fail:
                     raise RuntimeError("downstream failure")
-        self.assertFalse(self.user.has_perm("accounts.change_usersession"))
+        from .module_permissions import require_module_permission
+        self.assertFalse(self.user.has_perm("roads.close"))
+        with self.assertRaises(PermissionDenied):
+            require_module_permission(self.user, "roads.close")
         with self.captureOnCommitCallbacks(execute=True):
             with self.assertRaises(RuntimeError):
                 verify(self.profile, fail=True)

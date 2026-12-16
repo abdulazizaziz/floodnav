@@ -10,10 +10,10 @@ SECRET_KEY = os.environ["SECRET_KEY"]
 
 DEBUG = os.getenv("DEBUG", "False").lower() == "true"
 
-ALLOWED_HOSTS = ['*']
+ALLOWED_HOSTS = [host.strip() for host in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1,[::1]').split(',') if host.strip()]
 
 INSTALLED_APPS = [
-    "django.contrib.admin",
+    "accounts.admin_apps.AccountAdminConfig",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
@@ -162,3 +162,45 @@ if os.getenv("CACHE_LOCATION"):
         "BACKEND": os.getenv("CACHE_BACKEND", "django.core.cache.backends.redis.RedisCache"),
         "LOCATION": os.environ["CACHE_LOCATION"],
     }}
+
+
+# Geography, roads and navigation configuration.
+INSTALLED_APPS += ['drf_spectacular', 'geography', 'roads', 'navigation']
+MIDDLEWARE.insert(MIDDLEWARE.index('django.middleware.common.CommonMiddleware'), 'corsheaders.middleware.CorsMiddleware')
+CORS_ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv('CORS_ALLOWED_ORIGINS', '').split(',') if origin.strip()]
+CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in os.getenv('CSRF_TRUSTED_ORIGINS', '').split(',') if origin.strip()]
+REST_FRAMEWORK['DEFAULT_SCHEMA_CLASS'] = 'drf_spectacular.openapi.AutoSchema'
+REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'].update({'navigation': '30/min', 'navigation_batch': '5/min', 'osm_import': '5/hour'})
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'FloodNav API', 'VERSION': '1.0.0', 'COMPONENT_SPLIT_REQUEST': True,
+    'DESCRIPTION': 'Session JWT authentication, module RBAC, geography, directed roads and emergency navigation. '
+                   'OSM data © OpenStreetMap contributors, ODbL: https://www.openstreetmap.org/copyright',
+    'SERVE_PERMISSIONS': ['accounts.permissions.StaffAdministrativeAccountPermission'],
+    'SERVE_AUTHENTICATION': ['rest_framework.authentication.SessionAuthentication', 'accounts.authentication.SessionJWTAuthentication'],
+}
+FLOODNAV_PERMISSION_MODULES = {
+    'geography': {'label': 'Geography', 'actions': {'import_data': 'Import boundaries', 'activate': 'Activate', 'deactivate': 'Deactivate'}},
+    'navigation': {'label': 'Navigation', 'actions': {'test_routes': 'Test routes', 'compare': 'Compare algorithms'}},
+}
+OSM_USER_AGENT = os.getenv('OSM_USER_AGENT', '')
+OSM_NOMINATIM_URL = os.getenv('OSM_NOMINATIM_URL', 'https://nominatim.openstreetmap.org/')
+OSM_OVERPASS_URL = os.getenv('OSM_OVERPASS_URL', 'https://overpass-api.de/api')
+OSM_REQUEST_TIMEOUT = int(os.getenv('OSM_REQUEST_TIMEOUT', '120'))
+ROAD_DEFAULT_SPEED_KPH = float(os.getenv('ROAD_DEFAULT_SPEED_KPH', '30'))
+ROAD_IMPORT_MAX_EDGES = int(os.getenv('ROAD_IMPORT_MAX_EDGES', '200000'))
+ROUTING_GRAPH_TTL = int(os.getenv('ROUTING_GRAPH_TTL', '300'))
+ROUTING_HAZARD_THRESHOLD = float(os.getenv('ROUTING_HAZARD_THRESHOLD', '0.7'))
+ROUTING_RISK_FACTOR = float(os.getenv('ROUTING_RISK_FACTOR', '10'))
+ROUTING_MAX_SNAP_METERS = float(os.getenv('ROUTING_MAX_SNAP_METERS', '2000'))
+ROUTING_MAX_SECONDS = float(os.getenv('ROUTING_MAX_SECONDS', '10'))
+ROUTING_MAX_EXPANSIONS = int(os.getenv('ROUTING_MAX_EXPANSIONS', '500000'))
+ROUTING_PARALLEL_WORKERS = int(os.getenv('ROUTING_PARALLEL_WORKERS', '4'))
+ROUTING_BATCH_MAX = int(os.getenv('ROUTING_BATCH_MAX', '8'))
+
+ROUTING_EXECUTOR = os.getenv('ROUTING_EXECUTOR', 'process')
+
+EMAIL_USE_SSL = os.getenv('EMAIL_USE_SSL', 'False').lower() == 'true'
+SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', str(not DEBUG)).lower() == 'true'
+CSRF_COOKIE_SECURE = os.getenv('CSRF_COOKIE_SECURE', str(not DEBUG)).lower() == 'true'
+SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'False').lower() == 'true'
+SESSION_COOKIE_HTTPONLY = True

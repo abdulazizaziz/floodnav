@@ -116,3 +116,5 @@ media/
 # **/migrations/**
 # !**/migrations
 # !**/migrations/__init__.py
+# Cached upstream OSM responses
+.osm-cache/

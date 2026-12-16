@@ -4,11 +4,20 @@ from django.db import models
 
 
 class UserProfile(models.Model):
+    class AccountType(models.TextChoices):
+        ADMIN = "ADMIN", "Administrator"
+        CITIZEN = "CITIZEN", "Citizen"
+
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile")
+    account_type = models.CharField(max_length=7, choices=AccountType.choices, default=AccountType.CITIZEN)
     profile_picture = models.FileField(upload_to="profiles/", blank=True)
     preferred_language = models.CharField(max_length=16, default="en")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(account_type__in=["ADMIN", "CITIZEN"]),
+                                              name="valid_account_type")]
 
 
 class UserSession(models.Model):

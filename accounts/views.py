@@ -13,20 +13,23 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError, InvalidToken
+from drf_spectacular.utils import extend_schema
 from .models import AuditLog, UserSession
-from .permissions import AdministrativePermission
+from .module_permissions import module_permissions, has_module_permission, identifiers
+from .permissions import AdministrativePermission, SuperuserAccountPermission
+from .account_types import access_metadata
 from .serializers import (RoleSerializer, PermissionSerializer, UserAdminSerializer,
     SessionSerializer, AuditSerializer, PermissionAssignmentSerializer, RoleAssignmentSerializer,
-    LogoutSerializer)
+    LogoutSerializer, AccountTypeSerializer, AccessMetadataSerializer)
 from .services import (audit, revoke_sessions, lock_users, administrator_ids,
-    protect_last_administrator, ensure_delegable, reject_self_role_change)
+    protect_last_administrator, ensure_delegable, reject_self_role_change, replace_module_permissions, change_account_type)
 
 
 class AuthUserViewSet(DjoserUserViewSet):
     def get_queryset(self):
-        # Djoser hides users based on is_staff; use explicit model permission instead.
+        # Djoser hides users based on is_staff; use the Accounts module permission instead.
         qs = get_user_model().objects.all().order_by("pk")
-        if self.request.user.is_authenticated and self.request.user.has_perm("auth.view_user"):
+        if self.request.user.is_authenticated and has_module_permission(self.request.user, "accounts.view"):
             return qs
         return qs.filter(pk=self.request.user.pk)
 
@@ -36,14 +39,9 @@ class RoleViewSet(viewsets.ModelViewSet):
     serializer_class = RoleSerializer
     permission_classes = [AdministrativePermission]
     http_method_names = ["get", "post", "patch", "delete", "put", "head", "options"]
-    required_permissions = {
-        "list": ("auth.view_group",), "retrieve": ("auth.view_group",),
-        "create": ("accounts.manage_roles", "auth.add_group"),
-        "partial_update": ("accounts.manage_roles", "auth.change_group"),
-        "update": ("accounts.manage_roles", "auth.change_group"),
-        "destroy": ("accounts.manage_roles", "auth.delete_group"),
-        "permissions": ("accounts.manage_permissions", "auth.view_permission", "auth.change_group"),
-    }
+    permission_module = "roles"
+    permission_action_map = {"permissions": {"GET": "view", "PUT": "manage_permissions"}}
+
 
     def perform_create(self, serializer):
         with transaction.atomic():
@@ -75,31 +73,22 @@ class RoleViewSet(viewsets.ModelViewSet):
     def permissions(self, request, pk=None):
         role = self.get_object()
         if request.method == "GET":
-            return Response(PermissionSerializer(role.permissions.select_related("content_type").order_by("pk"), many=True).data)
+            return Response(PermissionSerializer(module_permissions().filter(group=role).order_by("pk"), many=True).data)
         serializer = PermissionAssignmentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        with transaction.atomic():
-            lock_users()
-            role = Group.objects.select_for_update().get(pk=role.pk)
-            reject_self_role_change(request.user, role.user_set.all())
-            permissions = serializer.validated_data["permissions"]
-            # Both additions and removals require authority over the affected permissions.
-            ensure_delegable(request.user, list(role.permissions.select_related("content_type")) + permissions)
-            if role.name == "Administrator":
-                mandatory = {"accounts.manage_roles", "accounts.manage_permissions", "auth.change_user",
-                             "auth.view_user", "auth.view_group", "auth.view_permission", "auth.change_group"}
-                if not mandatory.issubset({f"{perm.content_type.app_label}.{perm.codename}" for perm in permissions}):
-                    raise ValidationError("Administrator recovery permissions must be retained.")
-            role.permissions.set(permissions)
-            audit(request.user, "role.permissions", role, {"permission_ids": [x.pk for x in permissions]})
+        permissions = serializer.validated_data["permissions"]
+        replace_module_permissions(request.user, role, permissions)
         return Response(PermissionSerializer(permissions, many=True).data)
 
 
 class PermissionViewSet(viewsets.ReadOnlyModelViewSet):
-    queryset = Permission.objects.select_related("content_type").order_by("content_type__app_label", "codename")
+    queryset = Permission.objects.none()
     serializer_class = PermissionSerializer
     permission_classes = [AdministrativePermission]
-    required_permissions = {"list": ("auth.view_permission",), "retrieve": ("auth.view_permission",)}
+    permission_module = "roles"
+
+    def get_queryset(self):
+        return module_permissions().order_by("content_type__app_label", "codename")
 
 
 class UserViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.UpdateModelMixin, viewsets.GenericViewSet):
@@ -107,12 +96,21 @@ class UserViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Updat
     serializer_class = UserAdminSerializer
     permission_classes = [AdministrativePermission]
     http_method_names = ["get", "patch", "post", "put", "head", "options"]
-    required_permissions = {
-        "list": ("auth.view_user",), "retrieve": ("auth.view_user",),
-        "partial_update": ("auth.change_user",),
-        "roles": ("accounts.manage_roles", "auth.change_user", "auth.view_group"),
-        "activate": ("accounts.activate_user",), "deactivate": ("accounts.deactivate_user",),
+    permission_module = "accounts"
+    permission_action_map = {
+        "roles": {"GET": "view", "PUT": "assign_roles"},
+        "activate": "activate", "deactivate": "deactivate",
     }
+
+    @extend_schema(responses=AccessMetadataSerializer)
+    @action(detail=True, methods=["put"], url_path="account-type",
+            permission_classes=[SuperuserAccountPermission], serializer_class=AccountTypeSerializer)
+    def account_type(self, request, pk=None):
+        serializer = AccountTypeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = change_account_type(request.user, self.get_object(), serializer.validated_data["account_type"])
+        return Response(access_metadata(user))
+
 
     def perform_update(self, serializer):
         with transaction.atomic():
@@ -180,7 +178,7 @@ class AuditViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     queryset = AuditLog.objects.select_related("actor").all()
     serializer_class = AuditSerializer
     permission_classes = [AdministrativePermission]
-    required_permissions = {"list": ("accounts.view_auditlog",)}
+    permission_module = "audit_logs"
 
 
 class SessionViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):
@@ -231,5 +229,4 @@ class EffectivePermissionsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        return Response({"permissions": sorted(request.user.get_all_permissions()),
-                         "roles": list(request.user.groups.order_by("name").values_list("name", flat=True))})
+        return Response(access_metadata(request.user))
